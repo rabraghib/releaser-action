@@ -102,7 +102,14 @@ async function run(): Promise<void> {
   );
   process.chdir(workspace);
   const branch = ref.slice("refs/heads/".length);
-  const git = new Git(workspace);
+  const extraFiles = new Set(
+    core.getMultilineInput("extra-files").map((input) => {
+      if (path.isAbsolute(input))
+        throw new Error("extra-files must use repository-relative paths");
+      return safePath(workspace, input);
+    }),
+  );
+  const git = new Git(workspace, extraFiles);
   await git.authenticate(githubToken, server, repository);
   const head = await git.prepare(branch);
   const versionFile = safePath(
@@ -199,6 +206,9 @@ async function run(): Promise<void> {
     }
   }
   const releaseFiles = changelogFile ? [...files, changelogFile] : files;
+  if (releaseFiles.some((file) => extraFiles.has(file)))
+    throw new Error("extra-files cannot overlap bump-files or output-file");
+
   const snapshots = releaseFiles.map((file) => ({
     file,
     before: fs.existsSync(file) ? fs.readFileSync(file) : null,
@@ -217,7 +227,11 @@ async function run(): Promise<void> {
         git,
       );
     }
-    await git.add(releaseFiles.map((file) => path.relative(workspace, file)));
+    await git.add(
+      [...releaseFiles, ...extraFiles].map((file) =>
+        path.relative(workspace, file),
+      ),
+    );
     await git.commit(`chore(release): ${newVersion} :tada: [skip ci]`);
     await git.createTag(gitTag);
     for (const tag of gitTags) await git.createTag(tag, true);

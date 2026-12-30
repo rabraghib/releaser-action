@@ -44987,6 +44987,7 @@ function refsMatch(expected, actual) {
 }
 class Git {
     cwd;
+    extraFiles;
     env = {
         ...Object.fromEntries(Object.entries(process.env).filter((entry) => entry[1] !== undefined)),
         GIT_TERMINAL_PROMPT: "0",
@@ -44996,8 +44997,9 @@ class Git {
         GIT_COMMITTER_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com",
     };
     remote = "origin";
-    constructor(cwd) {
+    constructor(cwd, extraFiles) {
         this.cwd = cwd;
+        this.extraFiles = extraFiles;
     }
     async exec(args, allowFailure = false) {
         const result = await getExecOutput("git", [
@@ -45087,8 +45089,22 @@ class Git {
         return head;
     }
     async assertClean() {
-        if (await this.exec(["status", "--porcelain", "--untracked-files=all"])) {
-            throw new Error("Release requires a clean working tree and index, including untracked files");
+        // NUL termination keeps spaces, quotes and newlines in filenames literal.
+        const status = await this.exec([
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+        ]);
+        for (const entry of status.split("\0")) {
+            if (!entry)
+                continue;
+            const state = entry.slice(0, 2);
+            const file = external_node_path_namespaceObject.resolve(this.cwd, entry.slice(3));
+            if ((state === " M" || state === "??") && this.extraFiles.has(file))
+                continue;
+            throw new Error("Release requires a clean working tree and index except for unstaged changes to extra-files");
         }
     }
     async validateTag(tag) {
@@ -45305,7 +45321,12 @@ async function run() {
     const workspace = external_node_fs_namespaceObject.realpathSync.native(process.env.GITHUB_WORKSPACE || process.cwd());
     process.chdir(workspace);
     const branch = ref.slice("refs/heads/".length);
-    const git = new Git(workspace);
+    const extraFiles = new Set(getMultilineInput("extra-files").map((input) => {
+        if (external_node_path_namespaceObject.isAbsolute(input))
+            throw new Error("extra-files must use repository-relative paths");
+        return safePath(workspace, input);
+    }));
+    const git = new Git(workspace, extraFiles);
     await git.authenticate(githubToken, server, repository);
     const head = await git.prepare(branch);
     const versionFile = safePath(workspace, getInput("version-file") || "package.json");
@@ -45376,6 +45397,8 @@ async function run() {
         }
     }
     const releaseFiles = changelogFile ? [...files, changelogFile] : files;
+    if (releaseFiles.some((file) => extraFiles.has(file)))
+        throw new Error("extra-files cannot overlap bump-files or output-file");
     const snapshots = releaseFiles.map((file) => ({
         file,
         before: external_node_fs_namespaceObject.existsSync(file) ? external_node_fs_namespaceObject.readFileSync(file) : null,
@@ -45389,7 +45412,7 @@ async function run() {
         if (changelogFile) {
             await generateChangelogFile({ ...context, history, tagPrefix, releaseCount }, changelogFile, git);
         }
-        await git.add(releaseFiles.map((file) => external_node_path_namespaceObject.relative(workspace, file)));
+        await git.add([...releaseFiles, ...extraFiles].map((file) => external_node_path_namespaceObject.relative(workspace, file)));
         await git.commit(`chore(release): ${newVersion} :tada: [skip ci]`);
         await git.createTag(gitTag);
         for (const tag of gitTags)

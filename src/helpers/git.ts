@@ -40,7 +40,10 @@ export class Git {
   };
   private remote = "origin";
 
-  constructor(readonly cwd: string) {}
+  constructor(
+    readonly cwd: string,
+    private readonly extraFiles: ReadonlySet<string>,
+  ) {}
 
   async exec(args: string[], allowFailure = false): Promise<string> {
     const result = await getExecOutput(
@@ -157,9 +160,22 @@ export class Git {
   }
 
   async assertClean(): Promise<void> {
-    if (await this.exec(["status", "--porcelain", "--untracked-files=all"])) {
+    // NUL termination keeps spaces, quotes and newlines in filenames literal.
+    const status = await this.exec([
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--no-renames",
+      "--untracked-files=all",
+    ]);
+    for (const entry of status.split("\0")) {
+      if (!entry) continue;
+      const state = entry.slice(0, 2);
+      const file = path.resolve(this.cwd, entry.slice(3));
+      if ((state === " M" || state === "??") && this.extraFiles.has(file))
+        continue;
       throw new Error(
-        "Release requires a clean working tree and index, including untracked files",
+        "Release requires a clean working tree and index except for unstaged changes to extra-files",
       );
     }
   }
