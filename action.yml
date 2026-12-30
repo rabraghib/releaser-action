@@ -30,6 +30,10 @@ inputs:
     required: false
     default: "package.json"
 
+  extra-files:
+    description: "Regular files to include as-is in the release commit, one repository-relative path per line"
+    required: false
+
   output-file:
     description: "File to output the changelog to"
     default: "CHANGELOG.md"
