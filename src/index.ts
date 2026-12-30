@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as core from "@actions/core";
-import * as glob from "@actions/glob";
+import { Minimatch } from "minimatch";
 import { getNextVersion, versionPattern } from "./helpers/next-version.js";
 import {
   FsAdapters,
@@ -18,37 +18,47 @@ import { Git, PublicationUncertainError } from "./helpers/git.js";
 
 async function getFiles(git: Git, versionFile: string): Promise<string[]> {
   const patterns = core.getMultilineInput("bump-files");
-  const globber = await glob.create(
-    [
-      ...(patterns.length ? patterns : ["package.json"]),
-      "!**/node_modules/**",
-      "!**/.git/**",
-      "!**/.yarn/**",
-      "!**/.pnpm/**",
-      "!**/bower_components/**",
-    ].join("\n"),
-    {
-      followSymbolicLinks: false,
-      matchDirectories: false,
-      implicitDescendants: false,
-    },
-  );
-  const files = [
-    ...new Set((await globber.glob()).map((file) => safePath(git.cwd, file))),
-  ];
+  const rules = [
+    ...(patterns.length ? patterns : ["package.json"]),
+    "!**/node_modules/**",
+    "!**/.git/**",
+    "!**/.yarn/**",
+    "!**/.pnpm/**",
+    "!**/bower_components/**",
+  ]
+    // The last matching pattern wins, including exclusions.
+    .reverse()
+    .filter((rule) => !rule.startsWith("#") && !rule.endsWith("/"))
+    .map((rule) => {
+      const prefix = rule.match(/^!*/)![0];
+      const pattern = rule.slice(prefix.length).trim();
+      const relative = path.relative(git.cwd, path.resolve(git.cwd, pattern));
+      if (
+        !pattern ||
+        path.isAbsolute(relative) ||
+        relative.split(path.sep).includes("..")
+      )
+        throw new Error("Invalid bump-files pattern: " + rule);
+      return new Minimatch(prefix + relative.split(path.sep).join("/"), {
+        dot: true,
+        nobrace: true,
+        noext: true,
+        nocase: process.platform === "win32",
+        flipNegate: true,
+      });
+    });
+
+  const tracked = await git.exec(["ls-files", "-z"]);
+  const files = tracked
+    .split("\0")
+    .filter(Boolean)
+    .filter((file) => rules.find((rule) => rule.match(file))?.negate === false)
+    .map((file) => safePath(git.cwd, file));
 
   if (!files.includes(versionFile)) {
     throw new Error(
       "bump-files must include version-file so future releases read the published version",
     );
-  }
-  for (const file of files) {
-    await git.exec([
-      "ls-files",
-      "--error-unmatch",
-      "--",
-      path.relative(git.cwd, file),
-    ]);
   }
   return files;
 }
