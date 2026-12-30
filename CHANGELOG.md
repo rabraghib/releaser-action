@@ -1,4 +1,14 @@
-# 2.0.0
+# 2.1.0
+
+### Bug Fixes
+
+* match tracked version files with patched minimatch ([#2](https://github.com/rabraghib/releaser-action/issues/2)) ([d1e0bce](https://github.com/rabraghib/releaser-action/commit/d1e0bce84551b18465d85bee8dd4d40f30740784))
+
+### Features
+
+* include extra files in the release commit ([#1](https://github.com/rabraghib/releaser-action/issues/1)) ([6fc49dd](https://github.com/rabraghib/releaser-action/commit/6fc49ddfe5ec000d969da72f2402365528eb1409))
+
+# 2.0.0 (2026-10-23)
 
 ### Features
 
